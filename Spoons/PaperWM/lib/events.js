@@ -132,7 +132,16 @@ function focusFollows(win) {
     // 不然它就一直是半截的。
     const actual = hs.window.focusedWindow();
     if (actual && actual.id !== win.id) return;   // 焦点又变了，这次事件过时
-    if (state.lastFocusedId === win.id && tiling.isFullyVisible(win)) return;
+
+    // 焦点没变的话，只有当这个窗口没完整地待在画布里才需要重排。
+    //
+    // ⚠️ isFullyVisible 返回 null（AX 查询超时，读不出 frame）时，
+    //    要当成"不知道"——宁可不动，也不要因为一次读失败就突然重排。
+    //    拖动的时候窗口在不停地动，AX 查询偶尔就会超时，
+    //    那时候重排会把正在进行的拖动搞砸。
+    const space = hs.screen.spaceForID(index.space);
+    const visible = tiling.isFullyVisible(win, space ? space.screen : null);
+    if (state.lastFocusedId === win.id && visible !== false) return;
 
     noteFocus(win);
 
@@ -648,7 +657,8 @@ function start() {
         // 那个值会过期（详见 focusFollows 里的说明）。
         // 所以还要看一眼窗口是不是完整地在画布里——
         // 半截的窗口得拉回来。
-        if (state.lastFocusedId === focused.id && tiling.isFullyVisible(focused)) return;
+        const visible = tiling.isFullyVisible(focused);
+        if (state.lastFocusedId === focused.id && visible !== false) return;
 
         // 弹出式窗口（文件选择面板）抢了焦点：把它当成浮动窗口跟踪，
         // 但**不要动布局**。面板关掉以后焦点会回到原来的窗口，

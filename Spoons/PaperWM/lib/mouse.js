@@ -34,6 +34,9 @@ const mouse = {
     pendingDx: 0,
     lastApplyAt: 0,
 
+    // 鼠标事件的监听（每个事件类型一个）
+    taps: [],
+
     // "用户点了"的回调（由 events.js 装上）
     //
     // 焦点兜底要用：有些应用（QQ 这类 Electron 应用）不发 AX 焦点通知，
@@ -263,9 +266,21 @@ function primaryFlags(flags) {
     return result;
 }
 
+/**
+ * 这次点击是不是"普通点击"（没有按着任何修饰键）。
+ *
+ * fn 和 capslock 不算——它们不影响意图。
+ */
+function isPlainClick(flags) {
+    const active = primaryFlags(flags);
+    for (const flag of active) {
+        if (flag === "alt" || flag === "ctrl" || flag === "cmd" || flag === "shift") return false;
+    }
+    return true;
+}
+
 function flagsMatch(flags, mods) {
     if (!mods || mods.length === 0) return false;
-
     const active = primaryFlags(flags);
     if (active.length !== mods.length) return false;
     for (const mod of mods) {
@@ -275,17 +290,43 @@ function flagsMatch(flags, mods) {
 }
 
 /**
+ * 鼠标事件的类型。
+ *
+ * ⚠️ 必须靠"挂在哪个 watcher 上"来分辨，不能靠 event.type。
+ *
+ * 二代 beta.5 的事件对象上没有暴露 type 这个属性（读出来是 undefined），
+ * 所以 `event.type === hs.eventtap.eventTypes.leftMouseDown` 永远不成立，
+ * 整个鼠标处理根本进不去任何分支——拖动手势看起来就是"完全没反应"。
+ *
+ * 现在每个事件类型单独挂一个 watcher，类型由闭包传进来。
+ * （新版的 hs.eventtap 确实有 event.type，但既然 beta.5 上没有，
+ *   按 watcher 分就是唯一两边都管用的写法。）
+ */
+const EV_DOWN = "down";
+const EV_DRAGGED = "dragged";
+const EV_UP = "up";
+const EV_SCROLL = "scroll";
+
+/**
  * 鼠标事件的处理逻辑。
  *
- * 单独拎出来是为了能直接喂假事件测试——真实的鼠标拖动没法在
- * 自动化里复现（按住修饰键再拖），但逻辑本身可以验证。
+ * kind 由外面传进来（见上面的说明）。没传的时候退回老的写法，
+ * 让"直接喂假事件测试"这种用法还能рабо。
  */
-function handleMouseEvent(event) {
-    const type = event.type;
-        const flags = event.flags || [];
-        const location = event.location;
+function handleMouseEvent(event, kind) {
+    if (!kind) {
+        const T = hs.eventtap.eventTypes;
+        if (event.type === T.leftMouseDown) kind = EV_DOWN;
+        else if (event.type === T.leftMouseDragged) kind = EV_DRAGGED;
+        else if (event.type === T.leftMouseUp) kind = EV_UP;
+        else if (event.type === T.scrollWheel) kind = EV_SCROLL;
+        else return hs.eventtap.emit;
+    }
 
-        if (type === hs.eventtap.eventTypes.leftMouseDown) {
+    const flags = event.flags || [];
+    const location = event.location;
+
+        if (kind === EV_DOWN) {
             // 拖动增量是拿相邻两次事件的位置差算出来的，
             // 所以按下时就得记下起点
             mouse.lastX = location.x;
@@ -334,7 +375,10 @@ function handleMouseEvent(event) {
             // 放在滑动/抬起这两个分支**之后**：那两种手势已经在改了布局，
             // 这时候再来一次重排会打架。
             // 普通点击才会走到这里。
-            if (mouse.onPointerDown) {
+            // 只在**没有修饰键**的时候通知。按着 ⌃⌥ / ⌃⌥⇧ 是在做拖动手势，
+            // 不该在这里插手——免得"点一下窗口它就跳到正中间"，
+            // 把接下来的拖动给搅了。
+            if (mouse.onPointerDown && isPlainClick(flags)) {
                 try {
                     mouse.onPointerDown(location);
                 } catch (err) {
@@ -345,7 +389,7 @@ function handleMouseEvent(event) {
             return hs.eventtap.emit;
         }
 
-        if (type === hs.eventtap.eventTypes.leftMouseDragged) {
+        if (kind === EV_DRAGGED) {
             if (mouse.sliding) {
                 // 用增量：鼠标事件给的是当前位置，差值才是位移
                 const dx = location.x - mouse.lastX;
@@ -371,7 +415,7 @@ function handleMouseEvent(event) {
             return hs.eventtap.emit;
         }
 
-        if (type === hs.eventtap.eventTypes.leftMouseUp) {
+        if (kind === EV_UP) {
             mouse.lastX = null;
             mouse.lastY = null;
 
@@ -392,7 +436,7 @@ function handleMouseEvent(event) {
             return hs.eventtap.emit;
         }
 
-        if (type === hs.eventtap.eventTypes.scrollWheel) {
+        if (kind === EV_SCROLL) {
             if (!config.scrollWindow || !flagsMatch(flags, config.scrollWindow)) {
                 return hs.eventtap.emit;
             }
@@ -421,26 +465,44 @@ function handleMouseEvent(event) {
     return hs.eventtap.emit;
 }
 
+/**
+ * 挂上鼠标事件监听。
+ *
+ * ⚠️ 每个事件类型挂**一个** watcher，不要挂一个监听好几种类型的。
+ *
+ * 原因：二代 beta.5 的事件对象上没有 type 属性（读出来是 undefined），
+ * 分辨事件类型只能靠"挂在哪个 watcher 上"。挂成一个的话，
+ * 回调里没法知道来的是按下还是拖动还是松开，整个鼠标处理就是死的。
+ */
 function start() {
-    if (mouse.tap) return;
+    if (mouse.taps.length > 0) return;
 
-    const types = [
-        hs.eventtap.eventTypes.leftMouseDown,
-        hs.eventtap.eventTypes.leftMouseDragged,
-        hs.eventtap.eventTypes.leftMouseUp,
-    ];
-    if (config.scrollWindow) types.push(hs.eventtap.eventTypes.scrollWheel);
+    const T = hs.eventtap.eventTypes;
+    const add = (type, kind) => {
+        const tap = hs.eventtap.addWatcher([type], (event) => handleMouseEvent(event, kind), false);
+        if (!tap) {
+            console.error("PaperWM: 鼠标监听挂不上（" + kind + "）");
+            return;
+        }
+        tap.start();
+        mouse.taps.push(tap);
+    };
 
-    mouse.tap = hs.eventtap.addWatcher(types, handleMouseEvent, false);
-
-    if (mouse.tap) mouse.tap.start();
+    add(T.leftMouseDown, EV_DOWN);
+    add(T.leftMouseDragged, EV_DRAGGED);
+    add(T.leftMouseUp, EV_UP);
+    if (config.scrollWindow) add(T.scrollWheel, EV_SCROLL);
 }
 
 function stop() {
-    if (mouse.tap) {
-        hs.eventtap.removeWatcher(mouse.tap);
-        mouse.tap = null;
+    for (const tap of mouse.taps) {
+        try {
+            hs.eventtap.removeWatcher(tap);
+        } catch (err) {
+            // 忽略
+        }
     }
+    mouse.taps = [];
     mouse.sliding = false;
     mouse.lifted = null;
     mouse.liftAnchor = null;
@@ -459,6 +521,7 @@ module.exports = {
     windowUnderCursor,
     handleMouseEvent,
     flagsMatch,
+    isPlainClick,
     primaryFlags,
     mouse,
 };

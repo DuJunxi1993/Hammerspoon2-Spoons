@@ -430,30 +430,6 @@ function columnOf(spaceId, win) {
  *
  * 不清理的话，这些死窗口会一直占着列，布局就错位了。
  */
-/**
- * 清掉浮动列表里已经消失的窗口。
- *
- * 窗口被关掉时我们一般会收到 AX 的销毁通知，顺手把它从浮动列表里摘掉。
- * 但有些应用（QQ 这类 Electron 应用）不发这个通知——
- * 于是它的 id 就一直留在浮动列表里，看着像"还有浮动窗口"，
- * 写进 userdefaults 以后下次启动还会带出来。
- *
- * 浮动窗口本来就不多，逐个探一下活不活，开销可以忽略。
- */
-function pruneDeadFloating() {
-    for (const id of [...state.floating]) {
-        const win = state.tracked.get(id);
-        // 没有跟踪记录，或者窗口读不出 frame 了 → 窗口已经没了
-        if (win && win.frame) continue;   // 还活着
-
-        state.floating.delete(id);
-        state.transient.delete(id);
-        state.tracked.delete(id);
-        state.expected.delete(id);
-        axutil.forget(id);
-    }
-}
-
 function pruneDeadWindows(spaceId) {
     const columns = state.columns.get(spaceId);
     if (!columns) return 0;
@@ -510,7 +486,6 @@ function tileSpace(spaceId) {
 
     // 先把死掉的窗口清出去，否则它们会一直占着列
     pruneDeadWindows(spaceId);
-    pruneDeadFloating();
 
     const screen = space.screen;
     if (!screen) return;
@@ -646,16 +621,24 @@ function tileAroundAnchor(spaceId, columns, anchorCol, af, canvas, leftMargin, r
  * 焦点窗口要是只露了一半（切在屏幕边上），就得把它拉回来——
  * 用户点它的时候必须"点了就回来"，不能一点没反应。
  *
+ * ⚠️ 一定要看返回值是 true / false 还是 null。
+ *
+ * HS2 的 win.frame 内部是 `try?`，**AX 查询超时和"窗口没了"都返回 null**。
+ * 拖动的时候窗口在不停地动，AX 查询偶尔超时会返回 null——
+ * 那时候千万别当成"窗口不在画布里"，否则会突然重排，
+ * 把正在进行的拖动搞砸（窗口乱跳、拖不动）。
+ *
  * @param {object} win HSWindow
- * @returns {boolean}
+ * @param {object=} screen 窗口所在屏幕，不传就用主屏
+ * @returns {boolean|null} null = frame 读不出来，不下结论
  */
-function isFullyVisible(win) {
-    if (!win) return false;
+function isFullyVisible(win, screen) {
+    if (!win) return null;
     const frame = win.frame;
-    if (!frame) return false;
-    const screen = win.screen || hs.screen.main();
-    if (!screen) return false;
-    const canvas = getCanvas(screen);
+    if (!frame) return null;             // 读不出来，不下结论
+    const sc = screen || hs.screen.main();
+    if (!sc) return null;
+    const canvas = getCanvas(sc);
     // 留 1px 的余量：窗口正好贴边也算完整
     return frame.x >= canvas.x - 1 && frame.x + frame.w <= canvas.x + canvas.w + 1;
 }
@@ -724,7 +707,6 @@ module.exports = {
     columnOf,
     centerAnchor,
     isFullyVisible,
-    pruneDeadFloating,
     pruneDeadWindows,
     currentSpaceId,
 };
