@@ -430,6 +430,30 @@ function columnOf(spaceId, win) {
  *
  * 不清理的话，这些死窗口会一直占着列，布局就错位了。
  */
+/**
+ * 清掉浮动列表里已经消失的窗口。
+ *
+ * 窗口被关掉时我们一般会收到 AX 的销毁通知，顺手把它从浮动列表里摘掉。
+ * 但有些应用（QQ 这类 Electron 应用）不发这个通知——
+ * 于是它的 id 就一直留在浮动列表里，看着像"还有浮动窗口"，
+ * 写进 userdefaults 以后下次启动还会带出来。
+ *
+ * 浮动窗口本来就不多，逐个探一下活不活，开销可以忽略。
+ */
+function pruneDeadFloating() {
+    for (const id of [...state.floating]) {
+        const win = state.tracked.get(id);
+        // 没有跟踪记录，或者窗口读不出 frame 了 → 窗口已经没了
+        if (win && win.frame) continue;   // 还活着
+
+        state.floating.delete(id);
+        state.transient.delete(id);
+        state.tracked.delete(id);
+        state.expected.delete(id);
+        axutil.forget(id);
+    }
+}
+
 function pruneDeadWindows(spaceId) {
     const columns = state.columns.get(spaceId);
     if (!columns) return 0;
@@ -486,6 +510,7 @@ function tileSpace(spaceId) {
 
     // 先把死掉的窗口清出去，否则它们会一直占着列
     pruneDeadWindows(spaceId);
+    pruneDeadFloating();
 
     const screen = space.screen;
     if (!screen) return;
@@ -616,6 +641,26 @@ function tileAroundAnchor(spaceId, columns, anchorCol, af, canvas, leftMargin, r
 }
 
 /**
+ * 窗口是不是完整地在画布里？
+ *
+ * 焦点窗口要是只露了一半（切在屏幕边上），就得把它拉回来——
+ * 用户点它的时候必须"点了就回来"，不能一点没反应。
+ *
+ * @param {object} win HSWindow
+ * @returns {boolean}
+ */
+function isFullyVisible(win) {
+    if (!win) return false;
+    const frame = win.frame;
+    if (!frame) return false;
+    const screen = win.screen || hs.screen.main();
+    if (!screen) return false;
+    const canvas = getCanvas(screen);
+    // 留 1px 的余量：窗口正好贴边也算完整
+    return frame.x >= canvas.x - 1 && frame.x + frame.w <= canvas.x + canvas.w + 1;
+}
+
+/**
  * 把窗口摆到画布正中间——相当于对它按一次 ⌥⌘H。
  *
  * 焦点窗口居中用这个：先把它挪到中间，再让布局围着它重排，
@@ -678,6 +723,8 @@ module.exports = {
     reindex,
     columnOf,
     centerAnchor,
+    isFullyVisible,
+    pruneDeadFloating,
     pruneDeadWindows,
     currentSpaceId,
 };

@@ -705,6 +705,9 @@ function makeFloating(win, transient) {
     // 顺序不能反——removeWindow 会把浮动标记抹掉。
     const spaceId = removeWindow(win, true);
     state.floating.add(win.id);
+    // 浮动窗口也要留在跟踪表里——
+    // 没了它就没法判断这个浮动窗口是不是还在（窗口被关掉了）。
+    state.tracked.set(win.id, win);
     if (transient) {
         state.transient.add(win.id);
     } else {
@@ -740,6 +743,7 @@ function toggleFloating(win) {
         // 反过来的话 removeWindow 会把刚打上的标记抹掉。
         const spaceId = removeWindow(target, true);
         state.floating.add(target.id);
+        state.tracked.set(target.id, target);
         state.transient.delete(target.id);
         persistFloating();
         target.focus();

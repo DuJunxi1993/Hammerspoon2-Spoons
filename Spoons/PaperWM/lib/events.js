@@ -27,6 +27,7 @@ const tiling = require("./tiling");
 const actions = require("./actions");
 const animate = require("./animate");
 const spaces = require("./spaces");
+const mouse = require("./mouse");
 
 // 重排的防抖时长（秒）：一次事件风暴里只排一次版
 const RETILE_DEBOUNCE = 0.06;
@@ -64,6 +65,45 @@ function retile(spaceId) {
 }
 
 /**
+ * 记住当前焦点。
+ *
+ * 所有"看到焦点变了"的地方都要走这里，别各记各的——
+ * 记的值一旦和真实焦点对不上，"焦点没变"的判断就废了。
+ */
+function noteFocus(win) {
+    if (!win) return;
+    state.lastFocusedId = win.id;
+}
+
+/**
+ * 焦点兜底：用户点了一下，就问一次系统"现在的焦点是谁"。
+ *
+ * 为什么需要这个：
+ *
+ * 有些应用（QQ 这类 Electron 应用）不发 AX 焦点通知，焦点在它自己的
+ * 几个窗口之间挪动时我们收不到。更麻烦的是——**点击一个已经是焦点的
+ * 窗口根本不会产生焦点变化**，连事件都没有。
+ *
+ * 这时候我们完全不知道用户点了谁，窗口就一直是半截的，
+ * 点它也没反应（用户以为点了就能把它拉回来）。
+ *
+ * 所以每次点击都检查一次：
+ *   · 焦点变了 → 按"焦点变了"处理，布局跟着动
+ *   · 焦点没变，但那个窗口只露了一半 → 也得把它拉回来
+ *     （用户点它就是想看它，不该没反应）
+ */
+function checkFocusOnClick() {
+    const focused = hs.window.focusedWindow();
+    if (!focused) return;
+    if (state.floating.has(focused.id)) return;   // 浮动窗口不参与平铺
+    if (!state.index.has(focused.id)) return;      // 还没纳管
+
+    // focusFollows 自己会判断要不要干活：
+    // 焦点没变、窗口又完整地在画布里，就什么都不做。
+    focusFollows(focused);
+}
+
+/**
  * 焦点变了 → 布局跟着动。
  *
  * 这是 PaperWM 的核心手感之一，也是 v1 的 windowFocused 事件做的事：
@@ -78,9 +118,23 @@ function focusFollows(win) {
     if (state.floating.has(win.id)) return;      // 浮动窗口不参与平铺
     const index = state.index.get(win.id);
     if (!index) return;                          // 还没纳管
-    if (state.lastFocusedId === win.id) return;  // 焦点没变，别白干一场
 
-    state.lastFocusedId = win.id;
+    // 焦点到底变了没有？
+    //
+    // 这里不能只比"记住的上次焦点"——那个值会过期。
+    // 有些应用（QQ 这类 Electron 应用）在自己的几个窗口之间挪焦点时
+    // 不发 AX 焦点通知，我们收不到，记住的值就一直停在旧窗口上。
+    // 等你再点回那个旧窗口，它以为焦点没变，直接什么都不做——
+    // 窗口就永远切在屏幕外，点它也没反应。
+    //
+    // 所以拿"当前真正的焦点"来判断，再加一条：
+    // 就算焦点没变，只要这个窗口没完整地待在画布里，也得重排——
+    // 不然它就一直是半截的。
+    const actual = hs.window.focusedWindow();
+    if (actual && actual.id !== win.id) return;   // 焦点又变了，这次事件过时
+    if (state.lastFocusedId === win.id && tiling.isFullyVisible(win)) return;
+
+    noteFocus(win);
 
     // 焦点窗口居中——相当于对它按一次 ⌥⌘H。
     // 先把它挪到中间，接着的重排就会围着它展开，
@@ -312,7 +366,26 @@ function adoptFocusedWindow(focused) {
         return null;
     }
 
-    return actions.addWindow(focused);
+    // 记住这次的焦点。
+    //
+    // 这一步以前只在 focusFollows 里做，而 focusFollows 只处理"已经在布局里"
+    // 的窗口。于是焦点落到一个刚创建、还没纳管的窗口上时（QQ 的图片查看器
+    // 就是这种），记住的值停在旧窗口上——
+    // 等你再点回那个旧窗口，它以为焦点没变，就什么都不做了。
+    noteFocus(focused);
+
+    const spaceId = actions.addWindow(focused);
+
+    // 一定要挂上窗口观察者。
+    //
+    // 以前只有 adoptNewWindows 这条路径会挂，而焦点先到的时候走的是
+    // 这条路——于是这个窗口一直没有观察者：
+    //   · 它被关掉时收不到通知 → 布局里永远留着它那一列
+    //     → 别的窗口也就不会重新贴合
+    //   · 用户拖它的时候也收不到通知
+    watchWindow(focused);
+
+    return spaceId;
 }
 
 /**
@@ -339,7 +412,12 @@ function adoptNewWindows(app) {
 
     let spaceId = null;
     for (const win of windows) {
-        if (state.index.has(win.id) || state.floating.has(win.id)) continue;
+        if (state.index.has(win.id) || state.floating.has(win.id)) {
+            // 已经在跟踪了，但还是确认一下观察者挂着——
+            // "焦点先到"那条路径以前会漏挂
+            watchWindow(win);
+            continue;
+        }
 
         const kind = filter.classify(win, false);
         if (kind === "ignore") continue;
@@ -564,8 +642,13 @@ function start() {
     const onActivate = () => {
         const focused = hs.window.focusedWindow();
         if (!focused) return;
-        // 焦点没变就别动——应用激活事件比焦点事件频繁得多
-        if (state.lastFocusedId === focused.id) return;
+        // 焦点没变就别动——应用激活事件比焦点事件频繁得多。
+        //
+        // 但也不能只信"记住的上次焦点"：有些应用不发 AX 焦点通知，
+        // 那个值会过期（详见 focusFollows 里的说明）。
+        // 所以还要看一眼窗口是不是完整地在画布里——
+        // 半截的窗口得拉回来。
+        if (state.lastFocusedId === focused.id && tiling.isFullyVisible(focused)) return;
 
         // 弹出式窗口（文件选择面板）抢了焦点：把它当成浮动窗口跟踪，
         // 但**不要动布局**。面板关掉以后焦点会回到原来的窗口，
@@ -648,6 +731,7 @@ function stop() {
 module.exports = {
     start,
     stop,
+    checkFocusOnClick,
     watchWindow,
     unwatchWindow,
     watchApplication,

@@ -34,6 +34,13 @@ const mouse = {
     pendingDx: 0,
     lastApplyAt: 0,
 
+    // "用户点了"的回调（由 events.js 装上）
+    //
+    // 焦点兜底要用：有些应用（QQ 这类 Electron 应用）不发 AX 焦点通知，
+    // 而点击一个**已经是焦点**的窗口压根不会产生焦点变化——
+    // 这种时候连事件都没有，只能靠"用户点了"这个动作来问系统焦点是谁。
+    onPointerDown: null,
+
     // 抬起中
     lifted: null,             // 正在被"抬起"的窗口
     liftedSpaceId: null,      // 抬起时它原本所在的 Space
@@ -321,6 +328,20 @@ function handleMouseEvent(event) {
                     return hs.eventtap.consume;
                 }
             }
+
+            // 通知外面"用户点了"——焦点兜底要用。
+            //
+            // 放在滑动/抬起这两个分支**之后**：那两种手势已经在改了布局，
+            // 这时候再来一次重排会打架。
+            // 普通点击才会走到这里。
+            if (mouse.onPointerDown) {
+                try {
+                    mouse.onPointerDown(location);
+                } catch (err) {
+                    // 钩子出错不能影响点击
+                }
+            }
+
             return hs.eventtap.emit;
         }
 

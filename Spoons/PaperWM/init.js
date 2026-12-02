@@ -96,6 +96,8 @@ PaperWM.start = function () {
 
     events.start();
     mouse.start();
+    // 焦点兜底：用户点一下就检查一次焦点
+    mouse.mouse.onPointerDown = () => events.checkFocusOnClick();
     // 热键跟着 start/stop 走：在 TogglePanel 里关掉再打开，热键不会丢
     hotkeys.bindHotkeys(config.hotkeys);
 
@@ -108,6 +110,7 @@ PaperWM.stop = function () {
     if (!state.started) return PaperWM;
 
     events.stop();
+    mouse.mouse.onPointerDown = null;
     mouse.stop();
     hotkeys.stopHotkeys();
 
