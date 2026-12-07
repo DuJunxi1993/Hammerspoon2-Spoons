@@ -177,8 +177,21 @@ function targetFrame(winId) {
 function layoutFrame(win) {
     if (!win) return null;
     const target = running.get(win.id);
-    if (target) return target.to;
-    return win.frame;
+    if (!target) return win.frame;   // win.frame 每次读都是新对象，可以放心改
+
+    // ⚠️ 必须返回**副本**，不能返回动画目标那个对象本身。
+    //
+    // 调用方几乎都会改这个返回值（调宽度、改位置……）。改到动画目标上
+    // 有两个后果：
+    //
+    //   1. 污染正在跑的动画——它会朝着被改过的目标走
+    //   2. 更要命的是：moveWindow 里会拿"窗口正要去的位置"（也就是
+    //      layoutFrame）和"要求它去的位置"做比较。两边是同一个对象，
+    //      差值永远是 0 → 直接 return false，什么都不做。
+    //
+    // 实测表现：⌃⌥R / ⌃⌥U / ⌃⌥O 调窗口宽度完全没反应，
+    // ⌃⌥Y 合并列之后两个窗口叠在一起。
+    return { x: target.to.x, y: target.to.y, w: target.to.w, h: target.to.h };
 }
 
 /** 某个窗口是不是正在动 */

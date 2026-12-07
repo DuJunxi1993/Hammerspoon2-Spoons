@@ -401,7 +401,9 @@ function tileColumn(windows, bounds, h, w, id, h4id) {
  */
 function columnWidth(windows) {
     for (const win of windows) {
-        const current = win.frame || animate.layoutFrame(win);
+        // 读动画目标，不读实际宽度：加宽/变窄/循环宽度这些动作刚起动画时，
+        // 实际宽度还是老的，读它会把新宽度顶掉
+        const current = animate.layoutFrame(win);
         if (current && current.w > 0) return current.w;
     }
     const screen = hs.screen.main();
@@ -566,17 +568,20 @@ function tileSpace(spaceId) {
 
     // 把锚点窗口夹回画布内。
     //
-    // ⚠️ 这里必须读窗口的**实际位置**（win.frame），不能读
-    // animate.layoutFrame()（动画目标）。
+    // ⚠️ 这里要读 animate.layoutFrame()（有动画时是**动画目标**，
+    // 没动画时就是实际位置），不能直接读 win.frame。
     //
-    // 动画目标是"上一轮排版给它定的位置"——如果这一轮是在动画还没走完的
-    // 时候触发的，那个目标可能是给**另一个锚点**算出来的，跟现在的布局
-    // 一点关系都没有。拿它当基准，锚点会被夹到一个莫名其妙的位置，
-    // 周围的列也跟着错位：窗口之间出现空隙，甚至互相叠在一起。
+    // 因为很多动作（居中、加宽、循环宽度……）是"先 moveWindow 起一段动画，
+    // 紧接着 tileSpace 重排"。刚起动画的时候窗口实际位置还停在老地方，
+    // 读 win.frame 拿到的就是老位置——重排会把锚点按老位置重新钉一遍，
+    // 刚起的动画直接被顶掉，于是**这些动作看起来完全没反应**。
     //
-    // 而且"夹回画布"这一步会失效——目标本来就在画布外，
-    // 夹回来之后和原值一样，等于没夹。
-    const anchorFrame = anchor.frame;
+    // 读动画目标就对了：重排看到的是"窗口正要去哪儿"，不会跟它抢。
+    //
+    // （这里一度改成 win.frame，是为了绕开"动画被 deviated 误判取消"
+    //   导致的错位；那个问题已经在 animate.deviated 里按行程范围判断修好了，
+    //   不需要再用这个副作用更大的办法。）
+    const anchorFrame = animate.layoutFrame(anchor);
     if (!anchorFrame) return;
     const af = { x: anchorFrame.x, y: anchorFrame.y, w: anchorFrame.w, h: anchorFrame.h };
     af.x = Math.max(af.x, canvas.x);
