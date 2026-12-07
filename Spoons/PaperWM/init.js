@@ -68,7 +68,7 @@ const stack = require("./lib/stack");
 
 const PaperWM = {
     name: "PaperWM",
-    version: "2.0.0",
+    version: "2.1.0",
     author: "djx",
     description: "平铺窗口管理：自动排布、焦点导航、跨 Space 切换与移动",
 
@@ -278,7 +278,7 @@ Object.defineProperty(PaperWM, "layout", {
 // Spoon 的入口：init() 在每次 hs.spoons.load() 时都会被调用，必须幂等。
 module.exports = {
     name: "PaperWM",
-    version: "2.0.0",
+    version: "2.1.0",
     author: "djx",
     description: "平铺窗口管理：自动排布、焦点导航、跨 Space 切换与移动",
 

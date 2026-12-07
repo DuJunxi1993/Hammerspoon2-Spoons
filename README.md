@@ -10,13 +10,13 @@ Hammerspoon 2 是 macOS 上的自动化工具，Swift + JavaScriptCore 实现，
 
 | Spoon | 说明 |
 |---|---|
-| [PaperWM](Spoons/PaperWM/) | 平铺窗口管理：自动排布、焦点导航、跨 Space 切换与移动 |
+| [PaperWM](Spoons/PaperWM/) | 平铺窗口管理：自动排布、焦点导航、跨 Space 切换与移动；`⌃⌥⇧H` 在「焦点居中」和「经典」两种模式间切换 |
 | [TogglePanel](Spoons/TogglePanel/) | 插件开关面板：实时启停各个 Spoon，无需重载配置 |
 | [ResizeMouse](Spoons/ResizeMouse/) | ⌃⇧ 调整窗口大小 · ⌃⌥ 移动窗口 |
 | [TextActions](Spoons/TextActions/) | 对选中文字执行清理、重排和中文符号包裹 |
 | [WindowInspector](Spoons/WindowInspector/) | 检查当前聚焦窗口，并生成窗口排除规则 |
 | [InputSourceSwitcher](Spoons/InputSourceSwitcher/) | 按当前应用自动切换中英文输入源 |
-| [Notice](Spoons/Notice/) | 轻量提示条（原生 SwiftUI，不抢焦点），供其它插件调用 |
+| [Notice](Spoons/Notice/) | 轻量提示条（原生 `hs.ui.alert`，不抢焦点），供其它插件调用 |
 
 PaperWM 是从 Hammerspoon 1 的 PaperWM.spoon 完整移植。
 
@@ -38,14 +38,18 @@ TogglePanel.start();
 各插件的启停状态由 TogglePanel 记在 `hs.userdefaults` 里，
 面板里（⌃⌥⌘K）可以随时开关，⌘0 一键全开/全关。
 
+> **配置目录**：HS2 默认读 `~/.config/Hammerspoon2/`。如果你把配置放在
+> iCloud Drive（`~/Library/Mobile Documents/com~apple~CloudDocs/…`），
+> 记得把 `Spoons/` 复制到那边去。
+
 如果需要 PaperWM，额外加载并绑定热键（完整列表见
 [Spoons/PaperWM/README.md](Spoons/PaperWM/README.md)）：
 
 ```js
 const PaperWM = hs.spoons.load("PaperWM");
 PaperWM.bindHotkeys({
-    focus_left:  [["alt", "cmd"], "j"],
-    focus_right: [["alt", "cmd"], "l"],
+    focus_left:  [["alt", "ctrl"], "j"],
+    focus_right: [["alt", "ctrl"], "l"],
     // ...
 });
 PaperWM.start();
