@@ -186,6 +186,11 @@ function isAnimating(winId) {
     return running.has(winId);
 }
 
+/** 现在还有动画在跑吗？ */
+function hasRunning() {
+    return running.size > 0;
+}
+
 // ---------------------------------------------------------------- 定时器
 
 function ensureTimer() {
@@ -247,17 +252,29 @@ function deviated(winId, actualFrame) {
     if (!anim) return false;
     if (!actualFrame) return false;
 
-    const current = anim.current;
-    const drift = Math.max(
-        Math.abs(actualFrame.x - current.x),
-        Math.abs(actualFrame.y - current.y)
-    );
-    // 一帧最多移动"总距离 / 帧数"，留出足够的余量
-    const tolerance = Math.max(40,
-        (Math.abs(anim.to.x - anim.from.x) + Math.abs(anim.to.y - anim.from.y))
-        / (anim.duration / 16) * 2);
+    // 判据：实际位置是不是**跑出了动画的行程范围**。
+    //
+    // ⚠️ 不能拿"和当前帧差多少"来判。
+    //
+    // AX 回报的位置是滞后的——它报的是一两帧之前的位置。而 easeOutCubic
+    // 起步特别快（头一帧就能走总距离的三成），滞后一两帧的差值很容易
+    // 超过任何合理的容差。于是**我们自己的动画被当成"用户在拖"**，
+    // 直接被取消，窗口就停在半路上。
+    //
+    // 下一次重排又从半路出发，再被取消……窗口一点点往目标挪，
+    // 永远到不了。实测：锚点要去 x=960，结果 1534 → 1266 → 960，
+    // 周围的列跟着错位，窗口之间出现空隙，急一点还会互相叠在一起。
+    //
+    // 改成看"有没有跑出 from..to 这个行程范围"：只是滞后的话，
+    // 位置一定还在范围里；用户真把窗口拖到别处，才会跑出去。
+    const pad = 60;
+    const minX = Math.min(anim.from.x, anim.to.x) - pad;
+    const maxX = Math.max(anim.from.x, anim.to.x) + pad;
+    const minY = Math.min(anim.from.y, anim.to.y) - pad;
+    const maxY = Math.max(anim.from.y, anim.to.y) + pad;
 
-    return drift > tolerance;
+    return actualFrame.x < minX || actualFrame.x > maxX ||
+           actualFrame.y < minY || actualFrame.y > maxY;
 }
 
 module.exports = {
@@ -269,6 +286,7 @@ module.exports = {
     targetFrame,
     layoutFrame,
     isAnimating,
+    hasRunning,
     deviated,
     easeOutCubic,
     running,

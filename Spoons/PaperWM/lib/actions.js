@@ -93,7 +93,10 @@ function addWindow(win) {
     //   3. 不动，用应用自己给的尺寸
     //
     // 记住的尺寸优先——用户调过的尺寸比"按比例算出来的"更值得尊重。
-    const frame = animate.layoutFrame(win);
+    // ⚠️ animate.layoutFrame() 在有动画在跑的时候返回的是**动画目标那个对象本身**，
+    // 不是副本。直接改它会污染正在跑的动画。这里必须先拷一份。
+    const current = animate.layoutFrame(win);
+    const frame = current ? { x: current.x, y: current.y, w: current.w, h: current.h } : null;
     if (frame) {
         let width = null;
 

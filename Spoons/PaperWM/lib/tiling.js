@@ -339,12 +339,22 @@ function tileColumn(windows, bounds, h, w, id, h4id) {
     let lastWindow = null;
     let lastFrame = null;
 
+    // 这一列的宽度。
+    //
+    // ⚠️ 绝对不能停在 0 / null：调用方（tileAroundAnchor）拿这个返回值
+    // 算下一列的起点，返回 0 就意味着"下一列从同一个位置开始"——
+    // 两个窗口直接叠在一起。
+    //
+    // 以前 w 是在循环里现学的（第一个读得到 frame 的窗口的宽度），
+    // 要是这一列的窗口全都读不出 frame（AX 查询超时就会这样），
+    // w 就一直是 null，最后 return 0 —— 后面的列全叠上来。
+    if (w == null) w = columnWidth(windows);
+
     for (const win of windows) {
         const current = animate.layoutFrame(win);
         if (!current) continue;
 
         const frame = { x: current.x, y: current.y, w: current.w, h: current.h };
-        if (w == null) w = frame.w;
 
         if (bounds.x != null) {
             frame.x = bounds.x;
@@ -379,7 +389,24 @@ function tileColumn(windows, bounds, h, w, id, h4id) {
         moveWindow(lastWindow, lastFrame);
     }
 
-    return w == null ? 0 : w;
+    return w;
+}
+
+/**
+ * 这一列该有多宽。
+ *
+ * 拿第一个读得到 frame 的窗口的**实际**宽度（动画目标可能是上一轮
+ * 给别的布局算的）；全都读不出来就退回一个保守的默认值——
+ * 宁可估错，也不能返回 0（那会让后面的列叠上来）。
+ */
+function columnWidth(windows) {
+    for (const win of windows) {
+        const current = win.frame || animate.layoutFrame(win);
+        if (current && current.w > 0) return current.w;
+    }
+    const screen = hs.screen.main();
+    const canvas = screen ? getCanvas(screen) : null;
+    return canvas ? Math.floor(canvas.w / 2) : 400;
 }
 
 // ---------------------------------------------------------------- 铺整个 Space
@@ -537,8 +564,19 @@ function tileSpace(spaceId) {
     const rightMargin = screenFrame.x + screenFrame.w - config.screenMargin;
     const canvas = getCanvas(screen);
 
-    // 把锚点窗口夹回画布内
-    const anchorFrame = animate.layoutFrame(anchor);
+    // 把锚点窗口夹回画布内。
+    //
+    // ⚠️ 这里必须读窗口的**实际位置**（win.frame），不能读
+    // animate.layoutFrame()（动画目标）。
+    //
+    // 动画目标是"上一轮排版给它定的位置"——如果这一轮是在动画还没走完的
+    // 时候触发的，那个目标可能是给**另一个锚点**算出来的，跟现在的布局
+    // 一点关系都没有。拿它当基准，锚点会被夹到一个莫名其妙的位置，
+    // 周围的列也跟着错位：窗口之间出现空隙，甚至互相叠在一起。
+    //
+    // 而且"夹回画布"这一步会失效——目标本来就在画布外，
+    // 夹回来之后和原值一样，等于没夹。
+    const anchorFrame = anchor.frame;
     if (!anchorFrame) return;
     const af = { x: anchorFrame.x, y: anchorFrame.y, w: anchorFrame.w, h: anchorFrame.h };
     af.x = Math.max(af.x, canvas.x);
@@ -597,7 +635,8 @@ function tileAroundAnchor(spaceId, columns, anchorCol, af, canvas, leftMargin, r
         };
         const width = tileOneColumn(spaceId, col, bounds);
         updateVirtualPositions(spaceId, columns[col], x);
-        x = x + width + gap("right");
+        // 宽度读不出来也要往前挪，否则后面的列会叠在这一列上面
+        x = x + Math.max(width, 1) + gap("right");
     }
 
     // 向左铺
@@ -611,7 +650,7 @@ function tileAroundAnchor(spaceId, columns, anchorCol, af, canvas, leftMargin, r
         };
         const width = tileOneColumn(spaceId, col, bounds);
         updateVirtualPositions(spaceId, columns[col], x2 - width);
-        x2 = x2 - width - gap("left");
+        x2 = x2 - Math.max(width, 1) - gap("left");
     }
 }
 

@@ -58,7 +58,23 @@ function retile(spaceId) {
     const existing = state.retileTimers.get(spaceId);
     if (existing) existing.stop();
 
-    const timer = hs.timer.doAfter(RETILE_DEBOUNCE, () => {
+    // ⚠️ 动画还在跑的时候不要重排。
+    //
+    // 排版要拿窗口的**实际位置**当基准（锚点保持原位）。动画没走完的
+    // 时候读到的只是半路上的位置，排出来又是另一个结果，再起一段动画……
+    // 每次重排都从半路重新出发，窗口就一点点往目标挪，永远到不了。
+    //
+    // 实测表现：锚点应该去 x=960，结果 1459 → 1231 → 991 → 960，
+    // 每次重排只挪一小步；周围那些列跟着错位，窗口之间出现空隙，
+    // 急一点甚至互相叠在一起。
+    //
+    // 所以有动画在跑就等它跑完。拖动/滑动走的是 instant 路径（不产生动画），
+    // 不会被这个延迟影响。
+    const delay = animate.hasRunning()
+        ? Math.max(RETILE_DEBOUNCE, config.animationDuration + 0.08)
+        : RETILE_DEBOUNCE;
+
+    const timer = hs.timer.doAfter(delay, () => {
         state.retileTimers.delete(spaceId);
         tiling.tileSpace(spaceId);
     });
@@ -198,8 +214,13 @@ function watchWindow(win) {
             const index = state.index.get(win.id);
             if (index) retile(index.space);
 
-            // 顺手把尺寸记下来（下次这个应用开新窗口时用）
-            if (actual) sizes.remember(win, actual);
+            // 注意：这里**不**记尺寸。
+            //
+            // AX 事件回报的 frame 是滞后的——动画进行中它可能是半路上的
+            // 一个中间值。拿它当"这个应用的窗口尺寸"记下来，下次开新窗口
+            // 就会套用一个莫名其妙的大小。
+            //
+            // 只在窗口真正关掉的时候记（见 uIElementDestroyed）。
             break;
         }
         case ax.SHORT.uIElementDestroyed: {
