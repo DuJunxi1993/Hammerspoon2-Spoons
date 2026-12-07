@@ -28,7 +28,6 @@ const actions = require("./actions");
 const animate = require("./animate");
 const spaces = require("./spaces");
 const mouse = require("./mouse");
-const sizes = require("./sizes");
 
 // 重排的防抖时长（秒）：一次事件风暴里只排一次版
 const RETILE_DEBOUNCE = 0.06;
@@ -224,15 +223,7 @@ function watchWindow(win) {
             break;
         }
         case ax.SHORT.uIElementDestroyed: {
-            // 窗口被关掉了。
-            //
-            // 关之前先把它的尺寸记下来——下次同一个应用再开窗口，
-            // 就按这个尺寸来，而不是应用的默认尺寸。
-            //
-            // 用布局给它的目标位置（动画还在跑的话，窗口实际位置
-            // 还在半路上，记那个没意义）。
-            sizes.remember(win, animate.layoutFrame(win));
-
+            // 窗口被关掉了
             state.windowWatchers.delete(win.id);
             axutil.forget(win.id);
             if (state.floating.has(win.id)) {
@@ -699,7 +690,6 @@ function start() {
     state.started = true;
 
     actions.restoreFloating();
-    sizes.load();
 
     // 监听所有正在运行的应用
     for (const app of hs.application.runningApplications()) {

@@ -131,8 +131,6 @@ const config = {
     // 浮动窗口列表的持久化键
     floatingKey: "paperwm.floatingWindows",
 
-    // 按应用记住的窗口尺寸的持久化键
-    sizeKey: "paperwm.windowSizes",
 
     // 热键表（沿用 v1 init.lua 里的分配）。
     //

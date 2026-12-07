@@ -65,7 +65,6 @@ const hotkeys = require("./lib/hotkeys");
 const mouse = require("./lib/mouse");
 const animate = require("./lib/animate");
 const stack = require("./lib/stack");
-const sizes = require("./lib/sizes");
 
 const PaperWM = {
     name: "PaperWM",
@@ -316,5 +315,4 @@ module.exports = {
     get hotkeys() { return hotkeys; },
     get animate() { return animate; },
     get stack() { return stack; },
-    get sizes() { return sizes; },
 };

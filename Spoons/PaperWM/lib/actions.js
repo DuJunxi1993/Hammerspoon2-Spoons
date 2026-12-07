@@ -7,7 +7,6 @@
 
 const state = require("./state");
 const { config } = require("./config");
-const sizes = require("./sizes");
 const tiling = require("./tiling");
 const stack = require("./stack");
 const animate = require("./animate");
@@ -86,35 +85,16 @@ function addWindow(win) {
     reindex(spaceId);
     state.tracked.set(win.id, win);
 
-    // 新窗口的宽度按这个优先级来：
-    //
-    //   1. 这个应用**记住的尺寸**（上次关掉的那个窗口是多大）
-    //   2. config.appWidths / config.defaultWidth 配的比例
-    //   3. 不动，用应用自己给的尺寸
-    //
-    // 记住的尺寸优先——用户调过的尺寸比"按比例算出来的"更值得尊重。
-    // ⚠️ animate.layoutFrame() 在有动画在跑的时候返回的是**动画目标那个对象本身**，
-    // 不是副本。直接改它会污染正在跑的动画。这里必须先拷一份。
-    const current = animate.layoutFrame(win);
-    const frame = current ? { x: current.x, y: current.y, w: current.w, h: current.h } : null;
-    if (frame) {
-        let width = null;
-
-        const remembered = sizes.get(win);
-        if (remembered) {
-            width = remembered.w;
-        } else {
-            width = appDefaultWidth(win);
-        }
-
-        if (width != null) {
-            frame.w = width;
+    // 新窗口给一个默认宽度（屏幕宽度的比例）
+    const defaultWidth = appDefaultWidth(win);
+    if (defaultWidth != null) {
+        // ⚠️ animate.layoutFrame() 在有动画在跑的时候返回的是**动画目标那个
+        // 对象本身**，不是副本。直接改它会污染正在跑的动画，这里先拷一份。
+        const current = animate.layoutFrame(win);
+        const frame = current ? { x: current.x, y: current.y, w: current.w, h: current.h } : null;
+        if (frame) {
+            frame.w = defaultWidth;
             // 立刻生效：宽度是后面排版时要读的，不能等动画走完
-            tiling.moveWindow(win, frame, true);
-        }
-
-        if (remembered && remembered.h) {
-            frame.h = remembered.h;
             tiling.moveWindow(win, frame, true);
         }
     }
