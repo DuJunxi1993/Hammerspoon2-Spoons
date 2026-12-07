@@ -7,6 +7,7 @@
 
 const state = require("./state");
 const { config } = require("./config");
+const sizes = require("./sizes");
 const tiling = require("./tiling");
 const stack = require("./stack");
 const animate = require("./animate");
@@ -85,13 +86,32 @@ function addWindow(win) {
     reindex(spaceId);
     state.tracked.set(win.id, win);
 
-    // 新窗口给一个默认宽度（屏幕宽度的比例）
-    const defaultWidth = appDefaultWidth(win);
-    if (defaultWidth != null) {
-        const frame = animate.layoutFrame(win);
-        if (frame) {
-            frame.w = defaultWidth;
+    // 新窗口的宽度按这个优先级来：
+    //
+    //   1. 这个应用**记住的尺寸**（上次关掉的那个窗口是多大）
+    //   2. config.appWidths / config.defaultWidth 配的比例
+    //   3. 不动，用应用自己给的尺寸
+    //
+    // 记住的尺寸优先——用户调过的尺寸比"按比例算出来的"更值得尊重。
+    const frame = animate.layoutFrame(win);
+    if (frame) {
+        let width = null;
+
+        const remembered = sizes.get(win);
+        if (remembered) {
+            width = remembered.w;
+        } else {
+            width = appDefaultWidth(win);
+        }
+
+        if (width != null) {
+            frame.w = width;
             // 立刻生效：宽度是后面排版时要读的，不能等动画走完
+            tiling.moveWindow(win, frame, true);
+        }
+
+        if (remembered && remembered.h) {
+            frame.h = remembered.h;
             tiling.moveWindow(win, frame, true);
         }
     }
@@ -733,7 +753,7 @@ function unfloat(win, keepTransient) {
 }
 
 /** 切换窗口的浮动状态 */
-function toggleFloating(win) {
+function toggleFloating(win, silent) {
     const target = win || focusedWindow();
     if (!target) return false;
 
@@ -759,7 +779,36 @@ function toggleFloating(win) {
             tiling.tileSpace(spaceId);
         }
     }
+
+    // 提示一下现在是什么状态。
+    //
+    // silent 是给内部调用用的：lift 拖动松手、弹出式窗口自动浮动之类的
+    // 不该弹提示，只有用户主动按热键/点菜单才提示。
+    if (!silent) notifyFloating(floating);
+
     return floating;
+}
+
+/**
+ * 用 Notice 提示窗口的浮动状态。
+ *
+ * 和模式切换一样，只给状态名字。
+ */
+function notifyFloating(floating) {
+    const title = floating ? "悬浮窗口" : "平铺窗口";
+
+    try {
+        const notice = hs.spoons.load("Notice");
+        if (notice && typeof notice.show === "function") {
+            notice.show(title, null, 1.4, "center");
+            return true;
+        }
+    } catch (err) {
+        console.error("PaperWM: 用 Notice 提示失败：" + err.message);
+    }
+
+    console.log("PaperWM: " + title);
+    return false;
 }
 
 /** 聚焦所有浮动窗口（依次点亮，再把焦点还回去） */
@@ -906,5 +955,6 @@ module.exports = {
     persistCenterMode,
     restoreCenterMode,
     notifyCenterMode,
+    notifyFloating,
     spaceIdOf,
 };

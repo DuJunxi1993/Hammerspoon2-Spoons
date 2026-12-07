@@ -28,6 +28,7 @@ const actions = require("./actions");
 const animate = require("./animate");
 const spaces = require("./spaces");
 const mouse = require("./mouse");
+const sizes = require("./sizes");
 
 // 重排的防抖时长（秒）：一次事件风暴里只排一次版
 const RETILE_DEBOUNCE = 0.06;
@@ -193,13 +194,24 @@ function watchWindow(win) {
 
             if (isSelfInflicted(win.id, actual)) return;
 
-            // 用户自己拖动了窗口 → 重新排布
+            // 用户自己动了窗口 → 重新排布
             const index = state.index.get(win.id);
             if (index) retile(index.space);
+
+            // 顺手把尺寸记下来（下次这个应用开新窗口时用）
+            if (actual) sizes.remember(win, actual);
             break;
         }
         case ax.SHORT.uIElementDestroyed: {
-            // 窗口被关掉了
+            // 窗口被关掉了。
+            //
+            // 关之前先把它的尺寸记下来——下次同一个应用再开窗口，
+            // 就按这个尺寸来，而不是应用的默认尺寸。
+            //
+            // 用布局给它的目标位置（动画还在跑的话，窗口实际位置
+            // 还在半路上，记那个没意义）。
+            sizes.remember(win, animate.layoutFrame(win));
+
             state.windowWatchers.delete(win.id);
             axutil.forget(win.id);
             if (state.floating.has(win.id)) {
@@ -215,6 +227,43 @@ function watchWindow(win) {
             if (spaceId != null) tiling.tileSpace(spaceId);
             break;
         }
+        case ax.SHORT.windowMiniaturized: {
+            // 窗口被最小化了 → 从布局里摘出去，剩下的重新贴合。
+            //
+            // 以前这个通知挂在**应用**观察者上，而它压根没注册，
+            // 于是最小化一个窗口完全不会触发重排——那个窗口的列
+            // 还在原处，别的窗口也不会补位，屏幕中间就空出一块。
+            //
+            // 挂在窗口观察者上还有个好处：闭包里直接有 win，
+            // 不用像以前那样靠"标题 + 位置"去反查窗口 id。
+            if (state.floating.has(win.id)) return;
+            const index = state.index.get(win.id);
+            if (!index) return;
+            const spaceId = actions.removeWindow(win, false);
+
+            // removeWindow 会把它从跟踪表里删掉，这里要放回去——
+            // 取消最小化的时候还得靠它把窗口找回来。
+            state.tracked.set(win.id, win);
+
+            if (spaceId != null) tiling.tileSpace(spaceId);
+            break;
+        }
+        case ax.SHORT.windowDeminiaturized: {
+            // 从 Dock 里点回来了 → 重新放回布局
+            if (state.floating.has(win.id)) return;
+            if (state.index.has(win.id)) {
+                // 已经在布局里了（多半是别的事件先把它加回来了），重排一下就行
+                const index = state.index.get(win.id);
+                retile(index.space);
+                return;
+            }
+            const spaceId = actions.addWindow(win);
+            if (spaceId != null) {
+                watchWindow(win);
+                tiling.tileSpace(spaceId);
+            }
+            break;
+        }
         default:
             break;
         }
@@ -228,6 +277,9 @@ function watchWindow(win) {
         ax.RAW.windowMoved,
         ax.RAW.windowResized,
         ax.RAW.uIElementDestroyed,
+        // 最小化 / 取消最小化——不注册的话，最小化一个窗口不会触发重排
+        ax.RAW.windowMiniaturized,
+        ax.RAW.windowDeminiaturized,
     ];
     const registered = registerNotifications(element, notifications, listener);
     if (registered.length === 0) return;
@@ -316,11 +368,10 @@ function watchApplication(app) {
             }
             break;
         }
-        case ax.SHORT.windowMiniaturized: {
-            const index = state.index.get(windowIdOf(element));
-            if (index) retile(index.space);
-            break;
-        }
+        // 注意：这里以前有个 windowMiniaturized 的分支，但它压根没注册
+        // （下面注册的通知里没有它），所以从来没执行过。
+        // 最小化的处理已经挪到窗口观察者上了（那里闭包里直接有 win，
+        // 不用靠"标题 + 位置"反查窗口 id）。
         default:
             break;
         }
@@ -627,6 +678,7 @@ function start() {
     state.started = true;
 
     actions.restoreFloating();
+    sizes.load();
 
     // 监听所有正在运行的应用
     for (const app of hs.application.runningApplications()) {

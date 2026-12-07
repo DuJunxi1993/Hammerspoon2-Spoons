@@ -365,7 +365,8 @@ function handleMouseEvent(event, kind) {
                         mouseY: location.y,
                     };
 
-                    actions.toggleFloating(win);
+                    // silent：lift 是拖动手势，不弹提示
+                    actions.toggleFloating(win, true);
                     return hs.eventtap.consume;
                 }
             }

@@ -131,6 +131,9 @@ const config = {
     // 浮动窗口列表的持久化键
     floatingKey: "paperwm.floatingWindows",
 
+    // 按应用记住的窗口尺寸的持久化键
+    sizeKey: "paperwm.windowSizes",
+
     // 热键表（沿用 v1 init.lua 里的分配）。
     //
     // 基础组合键是 ⌃⌥（和 macOS 原生窗口平铺用的组合一致），
@@ -148,8 +151,10 @@ const config = {
         focus_right: [["alt", "ctrl"], "l"],
         focus_up: [["alt", "ctrl"], "i"],
         focus_down: [["alt", "ctrl"], "k"],
-        focus_prev: [["alt", "ctrl"], "p"],
-        focus_next: [["alt", "ctrl"], "n"],
+        // 上一个 / 下一个窗口（和 focus_left/right 不同：这两个会跨列，
+        // 用在叠放的列里切换展开哪一个）
+        focus_prev: [["alt", "ctrl", "shift"], "p"],
+        focus_next: [["alt", "ctrl", "shift"], "n"],
 
         // 交换窗口
         swap_left: [["alt", "ctrl", "shift"], "j"],
@@ -177,7 +182,7 @@ const config = {
         split_screen: [["alt", "ctrl"], "s"],
 
         // 浮动窗口
-        toggle_floating: [["alt", "ctrl", "shift"], "escape"],
+        toggle_floating: [["alt", "ctrl"], "p"],
         focus_floating: [["alt", "ctrl", "shift"], "f"],
 
         // 切换 Space
