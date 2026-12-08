@@ -398,7 +398,7 @@ function watchApplication(app) {
     const registered = registerNotifications(element, notifications, listener);
     if (registered.length === 0) return;
 
-    state.appWatchers.set(app.pid, { listener, notifications: registered });
+    state.appWatchers.set(app.pid, { element, listener, notifications: registered });
 }
 
 /** 从 AX 元素反查窗口 id（用标题+位置匹配，够用了） */
@@ -519,7 +519,23 @@ function adoptNewWindows(app) {
 function unwatchApplication(pid) {
     const entry = state.appWatchers.get(pid);
     if (!entry) return;
-    // AX 观察者在应用退出时会自动清理，这里只清自己的记录
+
+    // ⚠️ 必须真的把 AX 观察者拆掉，不能只删本地记录。
+    //
+    // 以前这里只有 state.appWatchers.delete(pid)，注释说"应用退出时
+    // AX 会自动清理"。应用**退出**的时候确实会，但 PaperWM.stop()、
+    // 在 TogglePanel 里关掉再打开、重载配置——这些场景应用都还活着，
+    // 观察者就一直留在系统里，每次窗口/焦点变化都往 JS 里回调一次。
+    //
+    // 反复开关几次之后回调会越积越多，鼠标拖动明显发涩、不跟手。
+    try {
+        for (const notification of entry.notifications || []) {
+            hs.ax.off(entry.element, notification, entry.listener);
+        }
+    } catch (err) {
+        // 应用可能已经退出了，那个 AX 元素已经失效——拆不掉也没关系
+    }
+
     state.appWatchers.delete(pid);
 }
 
@@ -760,6 +776,11 @@ function stop() {
     }
     state.windowWatchers.clear();
 
+    // 应用观察者也要逐个拆——不能只 clear() 掉 Map，
+    // 那样 AX 那边的观察者还留着（详见 unwatchApplication 里的说明）
+    for (const pid of [...state.appWatchers.keys()]) {
+        unwatchApplication(pid);
+    }
     state.appWatchers.clear();
 
     if (state.appLaunchListener) {
