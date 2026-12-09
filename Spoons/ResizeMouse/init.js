@@ -23,9 +23,12 @@
 //       因此任何可达位置都拖得到，不会出现"够不着"。
 //   · 相对位移，不是绝对定位。归位后不改变窗口，只在鼠标真正移动后
 //     按位移量调整，避免一按就跳到鼠标处。
-//   · 二代里 win.frame = HSRect 赋值本身不带动画参数（v1 需要显式传
-//     duration=0），所以拖拽不会滞后；AXEnhancedUserInterface 由
-//     Hammerspoon 2 自动临时关闭，Chromium 系应用也不会再自己播动画。
+//   · 不要用 win.frame = HSRect 来拖窗口。它走 moveAndResize，会**同时**
+//     写位置和大小，而且每次都要把应用的 AXEnhancedUserInterface 读一遍、
+//     关掉、再恢复——一次调用 = 4 次跨进程 AX 往返。60Hz 拖动根本来不及，
+//     写入排队积压，实测窗口能落后鼠标 130px 以上，越拖越远（不跟手）。
+//     改成只写变了的那个属性（移动写 AXPosition、调大小写 AXSize），
+//     实测 AX 滞后 0px。
 //   · 用 60Hz 定时器轮询鼠标，不要用 mouseMoved eventtap：鼠标事件
 //     一秒能来 100~200 次，每次都调 setFrame 会让 AX 调用排队积压，
 //     窗口永远在追赶旧目标（表现为"不跟手"）。
@@ -310,10 +313,22 @@ function applyResize() {
     state.lastW = newW;
     state.lastH = newH;
 
+    // 只写尺寸，不要整体赋值。
+    //
+    // 二代的 win.frame = HSRect 走 moveAndResize，它**同时**写位置和大小，
+    // 而且每次都要先把应用的 AXEnhancedUserInterface 读一遍、关掉、再恢复
+    // ——一次调用就是 4 次跨进程 AX 往返。60Hz 拖动时根本来不及，
+    // 写入会排队积压（实测窗口能落后鼠标 120px，越拖越远）。
+    //
+    // resize 时左上角固定，只有尺寸在变，所以只写 AXSize 就够。
     try {
-        win.frame = new HSRect(state.anchorX, state.anchorY, newW, newH);
+        win.axElement().setAttributeValue("AXSize", new HSSize(newW, newH));
     } catch (err) {
-        console.error("ResizeMouse: 设置窗口大小失败：" + err.message);
+        try {
+            win.frame = new HSRect(state.anchorX, state.anchorY, newW, newH);
+        } catch (err2) {
+            console.error("ResizeMouse: 设置窗口大小失败：" + err2.message);
+        }
     }
 }
 
@@ -348,10 +363,16 @@ function applyMove() {
     state.lastX = newX;
     state.lastY = newY;
 
+    // 同 applyResize：只写位置。移动时尺寸没变，多写一次尺寸等于白花
+    // 两次 AX 往返，60Hz 下会排队积压、明显不跟手。
     try {
-        win.frame = new HSRect(newX, newY, state.startW, state.startH);
+        win.axElement().setAttributeValue("AXPosition", new HSPoint(newX, newY));
     } catch (err) {
-        console.error("ResizeMouse: 移动窗口失败：" + err.message);
+        try {
+            win.frame = new HSRect(newX, newY, state.startW, state.startH);
+        } catch (err2) {
+            console.error("ResizeMouse: 移动窗口失败：" + err2.message);
+        }
     }
 }
 

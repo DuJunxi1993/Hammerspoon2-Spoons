@@ -111,8 +111,29 @@ function apply(win, frame) {
         history: history,
     });
 
+    // ⚠️ 只写真正变了的那部分属性，不要每次都整体赋值。
+    //
+    // 二代的 win.frame = HSRect 走 moveAndResize：同时写位置和大小，
+    // 而且每次都要把应用的 AXEnhancedUserInterface 读一遍、关掉、恢复
+    // ——一次调用就是 4 次跨进程 AX 往返。60Hz 补间动画每帧都这么来一次，
+    // 根本来不及，写入会排队积压（实测窗口能落后目标 130px 以上）。
+    //
+    // 补间的绝大多数帧只有位置在变（尺寸只在 resize 类动画里变），
+    // 所以按需分开写，能省掉一大半往返。
     try {
-        win.frame = new HSRect(frame.x, frame.y, frame.w, frame.h);
+        const prev = previous;
+        const moved = !prev ||
+            Math.abs(prev.x - frame.x) > 0.01 || Math.abs(prev.y - frame.y) > 0.01;
+        const resized = !prev ||
+            Math.abs(prev.w - frame.w) > 0.01 || Math.abs(prev.h - frame.h) > 0.01;
+
+        if (moved && !resized) {
+            win.axElement().setAttributeValue("AXPosition", new HSPoint(frame.x, frame.y));
+        } else if (!moved && resized) {
+            win.axElement().setAttributeValue("AXSize", new HSSize(frame.w, frame.h));
+        } else {
+            win.frame = new HSRect(frame.x, frame.y, frame.w, frame.h);
+        }
         return true;
     } catch (err) {
         state.expected.delete(win.id);
